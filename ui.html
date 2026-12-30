@@ -83,10 +83,16 @@
   .game button { padding: 4px 12px; font-size: 13px; margin: 6px 6px 0 0; }
   .pill { height: 42px; flex: none; font-weight: 600; }
   .game button:hover, .pill:hover { background: #ffffff38; }
+  .game button[aria-pressed=true] { background: #fff; color: #1b1e2b; }
   .game > button { height: 38px; margin: 0; font-size: 14px; }
   #site { display: grid; gap: 10px; }
   #search, #site input { flex: none; height: 42px; border-radius: 21px; background: #ffffff1f; }
   #search:focus, #site input:focus { outline: 2px solid #ffffffb0; }
+  /* Полоска громкости микрофона */
+  #meter { display: grid; gap: 8px; }
+  #level { height: 10px; border-radius: 5px; background: #ffffff2e; overflow: hidden; }
+  #level div { height: 100%; width: 0; border-radius: 5px; background: #fff; transition: width .1s linear; }
+  #level.loud div { background: #ff9d9d; }
   [hidden] { display: none !important; }
   .game input:focus { outline: 2px solid #ffffffb0; }
   @media (prefers-reduced-motion: reduce) { .light { animation: none; } button { transition: none; } }
@@ -100,6 +106,7 @@
   <header>
     <h1 class="pywebview-drag-region">Шёпот</h1>
     <button data-tab="commands" aria-label="Команды" title="Команды" aria-pressed="false"><svg width="18" height="18"><path d="M9 2.500a3.200 3.200 0 100 6.400 3.200 3.200 0 000-6.400zM2.800 15.500c.5-3 3-4.600 6.200-4.600s5.700 1.600 6.200 4.600"/></svg></button>
+    <button data-tab="microphone" aria-label="Микрофон" title="Микрофон" aria-pressed="false"><svg width="18" height="18"><path d="M9 1.800a2.600 2.600 0 00-2.600 2.600v4a2.600 2.600 0 005.200 0v-4A2.600 2.600 0 009 1.800zM3.800 8.400a5.200 5.200 0 0010.400 0M9 13.600v2.700"/></svg></button>
     <button data-tab="games" aria-label="Игры" title="Игры" aria-pressed="false"><svg width="20" height="16"><path d="M6 2.500h8a4.500 4.500 0 014.400 5.400l-.7 3.600a2.300 2.300 0 01-4 1L12 10.500H8l-1.700 2a2.300 2.300 0 01-4-1l-.7-3.600A4.500 4.500 0 016 2.500zM5 6.500h3M6.500 5v3M13.500 6.500h.01"/></svg></button>
     <button data-tab="programs" aria-label="Программы" title="Программы" aria-pressed="false"><svg width="20" height="16"><path d="M3.500 1.500h13a1.500 1.500 0 011.500 1.500v7a1.500 1.500 0 01-1.500 1.500h-13A1.500 1.500 0 012 10V3a1.500 1.500 0 011.500-1.500zM10 11.500v3M6.500 14.500h7"/></svg></button>
     <button data-tab="sites" aria-label="Сайты" title="Сайты" aria-pressed="false"><svg width="18" height="18"><path d="M9 2a7 7 0 100 14A7 7 0 009 2zM2 9h14M9 2c2.500 2 3.200 4.500 3.200 7S11.500 14 9 16C6.500 14 5.800 11.500 5.800 9S6.500 4 9 2z"/></svg></button>
@@ -138,6 +145,11 @@
   <p id="answer" role="status">Готов к командам</p>
   <section id="items" hidden>
     <p id="hint"></p>
+    <div id="meter" hidden>
+      <div id="level"><div></div></div>
+      <span id="heard" role="status"></span>
+    </div>
+    <button id="sound" class="pill" hidden>Громкость микрофона в Windows</button>
     <button id="browser" class="pill"></button>
     <button id="add" class="pill"></button>
     <form id="site" hidden>
@@ -233,15 +245,16 @@ $("name").onchange = async () => {   // Enter или уход из поля
   $("name").blur();
   refreshName();
 };
-// Вкладки «Команды», «Игры», «Программы» и «Сайты»
+// Вкладки «Команды», «Микрофон», «Игры», «Программы» и «Сайты»
 const HINTS = {
   commands: "Скажите имя помощника и команду. Прозвище работает вместе с ней, можно несколько через запятую.",
   games: "Скажите имя помощника и «запусти…», как написано под названием. Если не распознаётся, впишите прозвище.",
   programs: "Скажите имя помощника и «запусти…». Можно добавить «на первом» или «на втором».",
+  microphone: "Скажите что-нибудь: полоска покажет, как вас слышно.",
   sites: "Скажите имя помощника и «запусти…». Сайт откроется вкладкой в этом браузере.",
 };
 const ADD = { programs: "Добавить программу", sites: "Добавить сайт" };
-let tab = null;  // открытая вкладка: "commands", "games", "programs", "sites" или null
+let tab = null;  // открытая вкладка: "commands", "microphone", "games", "programs", "sites" или null
 function element(tag, properties, ...children) {
   const node = Object.assign(document.createElement(tag), properties);
   node.append(...children);
@@ -279,21 +292,51 @@ function itemRow(item) {
   }
   return element("div", { className: "game" }, text, input);
 }
+function microphoneRow(item) {
+  const text = element("div", {}, element("b", { textContent: item.name || "Как в Windows" }),
+    element("span", { textContent: item.note }));
+  const choose = element("button", { textContent: item.chosen ? "Выбран" : "Выбрать",
+    ariaLabel: (item.chosen ? "Выбран: " : "Выбрать: ") + (item.name || "как в Windows") });
+  choose.setAttribute("aria-pressed", item.chosen);
+  choose.onclick = async () => {
+    const answer = await pywebview.api.set_microphone(item.name);
+    await showItems();
+    $("answer").textContent = answer;
+  };
+  return element("div", { className: "game" }, text, choose);
+}
+// Полоска двигается, только пока открыта вкладка. Подпись судит по последним двум секундам.
+async function showLevel() {
+  let recent = [];
+  while (tab === "microphone") {
+    const level = document.hidden ? 0 : await pywebview.api.level();
+    recent = [...recent.slice(-19), level];
+    const loudest = Math.max(...recent);
+    $("level").firstElementChild.style.width = level + "%";
+    $("level").classList.toggle("loud", loudest >= 99);
+    $("heard").textContent = loudest >= 99 ? "Слишком громко, звук искажается"
+      : loudest >= 60 ? "Хорошо слышно" : loudest >= 40 ? "Слышно тихо" : "Тишина";
+    await new Promise(done => setTimeout(done, 100));
+  }
+}
 async function showItems() {
   const shown = tab;
   $("hint").hidden = false;
   $("hint").textContent = HINTS[tab];
   $("site").hidden = true;
+  $("meter").hidden = $("sound").hidden = tab !== "microphone";
   $("browser").hidden = tab !== "sites";
   $("add").hidden = !(tab in ADD);
   $("search").hidden = true;
   $("add").textContent = ADD[tab] ?? "";
   if (tab === "sites") $("browser").textContent = "Браузер: " + await pywebview.api.browser();
-  const items = await pywebview.api.items(shown);
+  const row = shown === "microphone" ? microphoneRow : itemRow;
+  const items = await (shown === "microphone" ? pywebview.api.microphones() : pywebview.api.items(shown));
   if (tab !== shown) return;  // пока список читался, открыли другую вкладку
-  $("list").replaceChildren(...(typeof items === "string" ? [items] : items.map(itemRow)));
+  $("list").replaceChildren(...(typeof items === "string" ? [items] : items.map(row)));
 }
 
+$("sound").onclick = () => pywebview.api.sound_settings();
 $("browser").onclick = async () => {
   $("browser").textContent = "Браузер: " + await pywebview.api.next_browser();
 };
@@ -353,6 +396,7 @@ tabs.forEach(button => button.onclick = () => {
   $("items").hidden = tab === null;
   $("list").replaceChildren();
   if (tab) showItems();
+  if (tab === "microphone") showLevel();
 });
 $("min").onclick = () => pywebview.api.minimize();
 $("close").onclick = () => pywebview.api.close();

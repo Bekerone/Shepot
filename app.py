@@ -12,6 +12,7 @@ from pathlib import Path
 
 import comtypes
 import webview
+from comtypes import COMError
 from webview.platforms.edgechromium import EdgeChrome
 
 import clr  # noqa: F401  (pythonnet, открывает доступ к .NET)
@@ -70,6 +71,28 @@ class Api:
 
     def set_name(self, name):
         return self._listener.set_name(name)
+
+    def microphones(self):
+        """Микрофоны для вкладки: [{name, note, chosen}]. Пустое имя значит «как в Windows»."""
+        try:
+            names = self._worker.submit(voice.microphones).result()
+            chosen = settings.read().get("microphone") or ""
+        except (OSError, COMError, settings.SettingsError):
+            return []
+        rows = [{"name": "", "note": names[0] if names else "микрофон не найден", "chosen": not chosen}]
+        rows += [{"name": name, "note": "", "chosen": name == chosen} for name in names]
+        if chosen and chosen not in names:
+            rows.append({"name": chosen, "note": "Не подключён, слушаю основной", "chosen": True})
+        return rows
+
+    def set_microphone(self, name):
+        return self._change(lambda: self._listener.set_microphone(name or None) or "Микрофон выбран.")
+
+    def level(self):
+        return self._listener.level
+
+    def sound_settings(self):
+        os.startfile("ms-settings:sound")
 
     def items(self, tab):
         """Список для вкладки «commands», «games», «programs» или «sites» либо текст ошибки."""

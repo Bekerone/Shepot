@@ -3,8 +3,10 @@
 Всё происходит на этом компьютере. Звук хранится только в памяти и только до конца фразы.
 """
 
+import array
 import ctypes
 import json
+import math
 import queue
 import re
 import threading
@@ -15,6 +17,8 @@ from difflib import SequenceMatcher
 import comtypes
 import sounddevice
 import vosk
+from pycaw.constants import DEVICE_STATE, EDataFlow
+from pycaw.utils import AudioUtilities
 
 import commands
 import settings
@@ -30,6 +34,9 @@ TAIL_BLOCKS = 2             # дописываем после отпускани
 SILENCE_BLOCKS = 100        # после 10 секунд тишины начинаем запись заново
 REFRESH_BLOCKS = 600        # раз в минуту обновляем распознаватель: он копит память
 WAIT_SECONDS = 8            # сколько ждём команду, если назвали только имя
+
+SOUND_API = "Windows DirectSound"  # у этих устройств полные названия, как в параметрах Windows
+QUIET_DB = -60  # такой звук и тише показываем как пустую полоску
 
 MODIFIERS = {"alt": 1, "ctrl": 2, "shift": 4, "win": 8}
 KEYS = {f"f{n}": 0x6F + n for n in range(1, 25)}
@@ -51,7 +58,7 @@ VOLUME_WORDS = [
     "больше", "меньше", "громче", "тише", "максимум", "минимум", "[unk]"]
 # «Мут» — прозвище наушников по умолчанию. Слова «лежебоки» модель не знает, эти команды узнаёт commands.find.
 SIMPLE_COMMANDS = (*(name for name in commands.COMMANDS if "лежебоки" not in name), "мут")
-# Без этих слов в словаре «Саня тут» превращается в «Саня, мут».
+# Без этих слов в словаре «Джарвис тут» превращается в «Джарвис, мут».
 SIMILAR_TO_MUTE = ("тут", "минуту", "идут", "ждут", "вот", "привет")
 # То же для «отмена»: эти слова на неё похожи.
 SIMILAR_TO_CANCEL = ("замена", "замены", "измена", "смена")
@@ -61,6 +68,9 @@ ALIASES = {"отмени": "отмена", "отменить": "отмена", "
            "муд наушников": "наушники", "заглуши наушники": "выключи наушники"}
 # Если название начинается с «ф», слышится «запустив», поэтому возвращаем «в» названию.
 LAUNCH_WORDS = {"запусти": [], "запустить": [], "запустите": [], "запустили": [], "запустив": ["в"]}
+
+
+recognizers = {}  # готовые распознаватели для transcribe: {слова: распознаватель}
 
 
 class VoiceError(Exception):
@@ -101,14 +111,47 @@ def parse_hotkey(name):
         raise VoiceError('Не понял клавишу в settings.json. Пример: "hotkey": "ctrl+alt+m"')
 
 
+def microphones():
+    """Названия подключённых микрофонов, основной в Windows первым. Нужен инициализированный COM."""
+    main = AudioUtilities.CreateDevice(AudioUtilities.GetMicrophone())
+    devices = AudioUtilities.GetAllDevices(EDataFlow.eCapture.value, DEVICE_STATE.ACTIVE.value)
+    names = sorted(device.FriendlyName for device in devices)
+    if main and main.FriendlyName in names:
+        names.remove(main.FriendlyName)
+        names.insert(0, main.FriendlyName)
+    return names
+
+
+def find_device(name):
+    """Номер микрофона для записи или None, то есть основной в Windows."""
+    for device in sounddevice.query_devices():
+        if name and device["name"] == name and device["max_input_channels"] \
+                and sounddevice.query_hostapis(device["hostapi"])["name"] == SOUND_API:
+            return device["index"]
+    return None
+
+
+def loudness(data):
+    """Громкость куска звука от 0 до 100 по самому громкому месту."""
+    samples = array.array("h", data)
+    peak = max(max(samples), -min(samples), 1)
+    return max(0, round(100 - 100 * 20 * math.log10(peak / 32768) / QUIET_DB))
+
+
 def is_down(key):
     return bool(ctypes.windll.user32.GetAsyncKeyState(key) & 0x8000)
 
 
 def transcribe(model, audio, words=None):
     """Распознаёт запись целиком. Со списком words выбирает только из этих слов."""
-    options = [json.dumps(words, ensure_ascii=False)] if words else []
-    recognizer = vosk.KaldiRecognizer(model, SAMPLE_RATE, *options)
+    # Распознаватели держим готовыми: если создавать новый на каждую фразу, Vosk изредка падает
+    # вместе со всей программой.
+    key = tuple(words or ())
+    if key not in recognizers:
+        options = [json.dumps(words, ensure_ascii=False)] if words else []
+        recognizers[key] = vosk.KaldiRecognizer(model, SAMPLE_RATE, *options)
+    recognizer = recognizers[key]
+    recognizer.Reset()
     # Vosk делит речь по паузам, поэтому собираем все части в одну фразу.
     parts = []
     for start in range(0, len(audio), 8000):
@@ -146,7 +189,7 @@ def is_similar(word, name):
 
 
 def find_launch(words, name):
-    """«саня запусти блокнот» -> «запусти блокнот». Имя должно стоять прямо перед «запусти»."""
+    """«джарвис запусти блокнот» -> «запусти блокнот». Имя должно стоять прямо перед «запусти»."""
     for i, word in enumerate(words[1:], 1):
         if word in LAUNCH_WORDS and SequenceMatcher(None, words[i - 1], name).ratio() >= 0.6:
             return to_command(" ".join(words[i:]))
@@ -159,7 +202,7 @@ def find_request(model, audio, phrase, name):
     if not words:
         return None
     if len(words) == 1 and is_similar(phrase, name):
-        return ""  # только имя, в том числе «сане» вместо «саня»
+        return ""  # только имя, в том числе с другим окончанием
     launch = find_launch(words, name)
     if launch:
         return launch
@@ -177,7 +220,7 @@ def find_request(model, audio, phrase, name):
     exact = transcribe(model, audio, [name, *" ".join(SIMPLE_COMMANDS).split(), *SIMILAR_TO_MUTE, *SIMILAR_TO_CANCEL, *VOLUME_WORDS])
     command = to_command(exact.rpartition(name)[2].strip()) if name in exact.split() else ""
     # Короткий словарь подгоняет под команды чужие слова, поэтому фраза должна и на слух кончаться
-    # командой: «Саня, у тебя микрофон не работает» ничего не переключает.
+    # командой: «Джарвис, у тебя микрофон не работает» ничего не переключает.
     is_volume = command.startswith("громкость")
     if is_command(command) and (
             is_volume or SequenceMatcher(None, words[-1], command.split()[-1]).ratio() >= 0.5):
@@ -203,6 +246,8 @@ class Listener:
         self.name = DEFAULT_NAME.lower()
         self.hotkey = DEFAULT_HOTKEY
         self.launching = False  # сказали «запусти», ждём название
+        self.level = 0  # громкость последнего куска звука для полоски в окне
+        self.reopen = threading.Event()  # выбрали другой микрофон
         self.blocks = queue.Queue()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -221,6 +266,16 @@ class Listener:
             return str(error)
         self.name = word
         return f"Теперь я {word.capitalize()}. Скажите «{word.capitalize()}, пауза»."
+
+    def set_microphone(self, name):
+        """Переходит на другой микрофон и запоминает его. None — основной в Windows."""
+        settings.save(microphone=name)
+        self.reopen.set()
+
+    def _receive(self, data, *_):
+        data = bytes(data)
+        self.level = loudness(data)
+        self.blocks.put(data)
 
     def _set_state(self, state):
         if state != self.state or state in ("done", "failed"):
@@ -243,10 +298,11 @@ class Listener:
                 except (sounddevice.PortAudioError, queue.Empty):
                     self.show("Микрофон недоступен. Проверьте его в параметрах звука Windows.")
                     self._set_state("failed")
+                    self.level = 0
                     time.sleep(3)
-                    # Только так PortAudio замечает подключённые и отключённые устройства.
-                    sounddevice._terminate()
-                    sounddevice._initialize()
+                # Только так PortAudio замечает подключённые и отключённые устройства.
+                sounddevice._terminate()
+                sounddevice._initialize()
         except (VoiceError, settings.SettingsError) as error:
             self.show(str(error))
             self._set_state("failed")
@@ -277,7 +333,8 @@ class Listener:
         self.show(f"Скажите «{self.name.capitalize()}, пауза» или удерживайте {self.hotkey.upper()}")
 
     def _listen(self, key):
-        """Основной цикл: один микрофон на оба способа ввода."""
+        """Основной цикл: один микрофон на оба способа ввода. Заканчивается, когда выбрали другой."""
+        self.reopen.clear()
         self.blocks = queue.Queue()
         message = wintypes.MSG()
         recognizer = vosk.KaldiRecognizer(self.model, SAMPLE_RATE)
@@ -286,10 +343,10 @@ class Listener:
         deadline = None  # до какого времени ждём команду после одного имени
         with sounddevice.RawInputStream(
             samplerate=SAMPLE_RATE, blocksize=BLOCK, channels=1, dtype="int16",
-            callback=lambda data, *_: self.blocks.put(bytes(data)),
+            device=find_device(settings.read().get("microphone")), callback=self._receive,
         ):
             self._ready()
-            while True:
+            while not self.reopen.is_set():
                 audio.append(self.blocks.get(timeout=3))
                 heard += 1
                 pressed = False
