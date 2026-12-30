@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Шёпот</title>
+<style>
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; overflow: hidden; background: transparent; }
+  body {
+    font: 15px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif;
+    color: #fff; user-select: none; cursor: default;
+  }
+  /* Цветной свет под стеклом: его и преломляют кнопки */
+  .light { position: fixed; border-radius: 50%; filter: blur(26px); }
+  .l1 { width: 250px; height: 190px; left: -70px; top: 70px; background: #ff4f7b88; animation: drift 17s ease-in-out infinite alternate; }
+  .l2 { width: 230px; height: 230px; right: -80px; top: 150px; background: #3d8bff88; animation: drift 21s ease-in-out infinite alternate-reverse; }
+  .l3 { width: 210px; height: 130px; left: 90px; bottom: -40px; background: #ffa64670; animation: drift 19s ease-in-out infinite alternate; }
+  @keyframes drift { to { transform: translate(46px, -30px) scale(1.12); } }
+
+  main { position: relative; height: 100%; padding: 0 20px 20px; display: flex; flex-direction: column; gap: 14px; }
+  header { height: 52px; flex: none; margin: 0 -10px 0 0; display: flex; align-items: center; }
+  h1 { flex: 1; line-height: 52px; font: 600 17px/52px "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+
+  .glass {
+    position: relative; border: 0; color: inherit; font: inherit;
+    background: linear-gradient(160deg, #ffffff38, #ffffff12 55%, #ffffff24);
+    backdrop-filter: blur(3px) saturate(1.5);
+    box-shadow: inset 0 1px 1px #ffffffa0, inset 0 -1px 1px #ffffff40,
+                inset 0 0 12px #ffffff1c, 0 6px 18px #00000038;
+  }
+  button { transition: transform .18s cubic-bezier(.3, 1.6, .5, 1), background-color .15s; }
+  button:hover { background-color: #ffffff22; }
+  button:active { transform: scale(.96); }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+  header button { width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; color: #fff; display: grid; place-items: center; }
+  svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  #command { display: flex; height: 54px; flex: none; border-radius: 27px; padding: 6px; }
+  input[type=text] { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #fff; font: inherit; padding: 0 14px; user-select: text; }
+  #command:focus-within { outline: 2px solid #ffffffb0; outline-offset: 1px; }
+  ::placeholder { color: #ffffffc4; }
+  #command button { width: 42px; border: 0; border-radius: 50%; background: #fff; color: #1b1e2b; display: grid; place-items: center; }
+  #command button:hover { background: #e9ecf5; }
+
+  .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+  .row button { height: 92px; border-radius: 30px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; }
+
+  .volume { height: 74px; flex: none; border-radius: 30px; padding: 0 20px; display: grid; grid-template-columns: auto 1fr 46px; gap: 14px; align-items: center; }
+  .name { height: 54px; flex: none; border-radius: 27px; padding: 0 20px; display: flex; align-items: center; }
+  .name input { padding: 0 0 0 14px; text-align: right; font-weight: 600; }
+  .name:focus-within { outline: 2px solid #ffffffb0; outline-offset: 1px; }
+  output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { appearance: none; width: 100%; height: 28px; background: none; }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 6px; border-radius: 3px;
+    background: linear-gradient(90deg, #fff var(--v, 0%), #ffffff45 var(--v, 0%));
+  }
+  input[type=range]::-webkit-slider-thumb {
+    appearance: none; width: 30px; height: 20px; margin-top: -7px; border-radius: 10px;
+    background: #fff; box-shadow: 0 2px 7px #00000060;
+  }
+
+  input[type=range]:disabled { opacity: .45; }
+
+  #answer { flex: 1; display: flex; align-items: center; justify-content: center; text-align: center; text-wrap: balance; text-shadow: 0 1px 4px #00000080; user-select: text; }
+  .light { transition: opacity .25s; opacity: .85; }
+  .listening .light { opacity: 1; }
+  .listening #answer { font-size: 20px; font-weight: 600; }
+  /* Открытая вкладка занимает место всех остальных блоков */
+  header button[aria-pressed=true] { background: #ffffff38; }
+  #items { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+  .show-items main > :not(header, #items, #answer) { display: none; }
+  .show-items #answer { flex: none; font-size: 14px; }
+  #list { flex: 1; overflow-y: auto; margin-right: -12px; padding-right: 12px; }
+  #list::-webkit-scrollbar { width: 6px; }
+  #list::-webkit-scrollbar-thumb { background: #ffffff60; border-radius: 3px; }
+  .game { display: grid; grid-template-columns: 1fr 136px; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid #ffffff24; }
+  .game b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+  .game span { color: #ffffffc4; font-size: 14px; overflow-wrap: anywhere; }
+  .game input[type=text] { width: 100%; height: 38px; border-radius: 19px; background: #ffffff1f; }
+  .game button, .pill { border: 0; border-radius: 19px; background: #ffffff1f; color: #fff; font: inherit; }
+  .game button { padding: 4px 12px; font-size: 13px; margin: 6px 6px 0 0; }
+  .pill { height: 42px; flex: none; font-weight: 600; }
+  .game button:hover, .pill:hover { background: #ffffff38; }
+  .game > button { height: 38px; margin: 0; font-size: 14px; }
+  #site { display: grid; gap: 10px; }
+  #search, #site input { flex: none; height: 42px; border-radius: 21px; background: #ffffff1f; }
+  #search:focus, #site input:focus { outline: 2px solid #ffffffb0; }
+  [hidden] { display: none !important; }
+  .game input:focus { outline: 2px solid #ffffffb0; }
+  @media (prefers-reduced-motion: reduce) { .light { animation: none; } button { transition: none; } }
+</style>
+</head>
+<body>
+<div class="light l1"></div><div class="light l2"></div><div class="light l3"></div>
+<svg id="filters" width="0" height="0" style="position:absolute" aria-hidden="true"></svg>
+
+<main>
+  <header>
+    <h1 class="pywebview-drag-region">Шёпот</h1>
+    <button data-tab="commands" aria-label="Команды" title="Команды" aria-pressed="false"><svg width="18" height="18"><path d="M9 2.500a3.200 3.200 0 100 6.400 3.200 3.200 0 000-6.400zM2.800 15.500c.5-3 3-4.600 6.200-4.600s5.700 1.600 6.200 4.600"/></svg></button>
+    <button data-tab="games" aria-label="Игры" title="Игры" aria-pressed="false"><svg width="20" height="16"><path d="M6 2.500h8a4.500 4.500 0 014.400 5.400l-.7 3.600a2.300 2.300 0 01-4 1L12 10.500H8l-1.700 2a2.300 2.300 0 01-4-1l-.7-3.600A4.500 4.500 0 016 2.500zM5 6.500h3M6.500 5v3M13.500 6.500h.01"/></svg></button>
+    <button data-tab="programs" aria-label="Программы" title="Программы" aria-pressed="false"><svg width="20" height="16"><path d="M3.500 1.500h13a1.500 1.500 0 011.500 1.500v7a1.500 1.500 0 01-1.500 1.500h-13A1.500 1.500 0 012 10V3a1.500 1.500 0 011.500-1.500zM10 11.500v3M6.500 14.500h7"/></svg></button>
+    <button data-tab="sites" aria-label="Сайты" title="Сайты" aria-pressed="false"><svg width="18" height="18"><path d="M9 2a7 7 0 100 14A7 7 0 009 2zM2 9h14M9 2c2.500 2 3.200 4.500 3.200 7S11.500 14 9 16C6.500 14 5.800 11.500 5.800 9S6.500 4 9 2z"/></svg></button>
+    <button id="min" aria-label="Свернуть"><svg width="16" height="16"><path d="M3 8h10"/></svg></button>
+    <button id="close" aria-label="Скрыть к часам" title="Скрыть к часам"><svg width="16" height="16"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
+  </header>
+
+  <form id="command" class="glass">
+    <input id="text" type="text" placeholder="Введите команду" aria-label="Команда" autocomplete="off" spellcheck="false" autofocus>
+    <button aria-label="Выполнить"><svg width="18" height="18"><path d="M9 15V3M4 8l5-5 5 5"/></svg></button>
+  </form>
+
+  <div class="row">
+    <button class="glass" data-command="предыдущий трек" aria-label="Предыдущий трек">
+      <svg width="24" height="24" style="fill:currentColor"><path d="M19 5L8 12l11 7zM5 5v14"/></svg>Предыдущий
+    </button>
+    <button class="glass" data-command="пауза">
+      <svg width="24" height="24" style="stroke-width:4"><path d="M8 5v14M16 5v14"/></svg>Пауза
+    </button>
+    <button class="glass" data-command="следующий трек" aria-label="Следующий трек">
+      <svg width="24" height="24" style="fill:currentColor"><path d="M5 5l11 7-11 7zM19 5v14"/></svg>Следующий
+    </button>
+  </div>
+
+  <div class="glass volume">
+    <svg width="22" height="22"><path d="M3 8.5v5h3.5L11 17V5L6.500 8.500zM14.500 8a4.500 4.500 0 010 6M17 5.500a8 8 0 010 11"/></svg>
+    <input id="volume" type="range" min="0" max="100" value="0" aria-label="Громкость Apple Music">
+    <output id="percent">–</output>
+  </div>
+
+  <label class="glass name">
+    Имя помощника
+    <input id="name" type="text" maxlength="20" autocomplete="off" spellcheck="false">
+  </label>
+
+  <p id="answer" role="status">Готов к командам</p>
+  <section id="items" hidden>
+    <p id="hint"></p>
+    <button id="browser" class="pill"></button>
+    <button id="add" class="pill"></button>
+    <form id="site" hidden>
+      <input id="site-address" type="text" placeholder="Адрес, например twitch.tv" aria-label="Адрес сайта" autocomplete="off" spellcheck="false">
+      <input id="site-name" type="text" placeholder="Название" aria-label="Название сайта" maxlength="40" autocomplete="off" spellcheck="false">
+      <button class="pill">Сохранить</button>
+    </form>
+    <input id="search" type="text" placeholder="Название программы" aria-label="Название программы" autocomplete="off" spellcheck="false" hidden>
+    <div id="list"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+// Линза: карта смещений загибает фон у края стекла, как у настоящей выпуклой кромки.
+function addLens(element, index) {
+  const w = element.offsetWidth, h = element.offsetHeight;
+  const radius = Math.min(parseFloat(getComputedStyle(element).borderRadius), h / 2), edge = 20;
+  const canvas = Object.assign(document.createElement("canvas"), { width: w, height: h });
+  const context = canvas.getContext("2d"), image = context.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const px = x + .5 - w / 2, py = y + .5 - h / 2;
+    const qx = Math.abs(px) - w / 2 + radius, qy = Math.abs(py) - h / 2 + radius;
+    const mx = Math.max(qx, 0), my = Math.max(qy, 0), length = Math.hypot(mx, my);
+    const depth = radius - length - Math.min(Math.max(qx, qy), 0);
+    const force = Math.max(0, 1 - depth / edge) ** 2;
+    const nx = length ? mx / length : +(qx > qy), ny = length ? my / length : +(qy >= qx);
+    image.data.set([128 - Math.sign(px) * nx * force * 127, 128 - Math.sign(py) * ny * force * 127, 128, 255], (y * w + x) * 4);
+  }
+  context.putImageData(image, 0, 0);
+  $("filters").insertAdjacentHTML("beforeend", `
+    <filter id="lens${index}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feImage href="${canvas.toDataURL()}" width="${w}" height="${h}" result="map"/>
+      <feDisplacementMap in="SourceGraphic" in2="map" scale="70" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>`);
+  element.style.backdropFilter = `url(#lens${index}) blur(2px) saturate(1.6)`;
+}
+document.querySelectorAll(".glass").forEach(addLens);
+
+function showVolume(value) {
+  $("volume").disabled = value === null;
+  $("percent").textContent = value === null ? "–" : value + "%";
+  $("volume").value = value ?? 0;
+  $("volume").style.setProperty("--v", (value ?? 0) + "%");
+}
+async function refreshVolume() {
+  const value = await pywebview.api.volume();
+  if (!dragging) showVolume(value);
+}
+async function run(command) {
+  $("answer").textContent = await pywebview.api.execute(command);
+}
+
+// Сообщения голосового ввода приходят из voice.py
+function showVoice(text) {
+  $("answer").textContent = text;
+  document.body.classList.toggle("listening", text.startsWith("Слушаю…"));
+  refreshVolume();
+  refreshName();
+}
+
+let dragging = false, sending = false, wanted = null;
+$("volume").oninput = async event => {
+  dragging = true;
+  wanted = +event.target.value;
+  showVolume(wanted);
+  if (sending) return;              // пока команда идёт, запоминаем только последнее значение
+  sending = true;
+  while (wanted !== null) {
+    const value = wanted;
+    wanted = null;
+    await run("громкость " + value);
+  }
+  sending = false;
+};
+$("volume").onchange = () => { dragging = false; };
+
+$("command").onsubmit = async event => {
+  event.preventDefault();
+  const command = $("text").value.trim();
+  if (!command) return;
+  $("text").value = "";
+  await run(command);
+  refreshVolume();
+};
+document.querySelectorAll("[data-command]").forEach(button => button.onclick = () => run(button.dataset.command));
+async function refreshName() {
+  if (document.activeElement !== $("name")) $("name").value = await pywebview.api.name();
+}
+$("name").onchange = async () => {   // Enter или уход из поля
+  $("answer").textContent = await pywebview.api.set_name($("name").value);
+  $("name").blur();
+  refreshName();
+};
+// Вкладки «Команды», «Игры», «Программы» и «Сайты»
+const HINTS = {
+  commands: "Скажите имя помощника и команду. Прозвище работает вместе с ней, можно несколько через запятую.",
+  games: "Скажите имя помощника и «запусти…», как написано под названием. Если не распознаётся, впишите прозвище.",
+  programs: "Скажите имя помощника и «запусти…». Можно добавить «на первом» или «на втором».",
+  sites: "Скажите имя помощника и «запусти…». Сайт откроется вкладкой в этом браузере.",
+};
+const ADD = { programs: "Добавить программу", sites: "Добавить сайт" };
+let tab = null;  // открытая вкладка: "commands", "games", "programs", "sites" или null
+function element(tag, properties, ...children) {
+  const node = Object.assign(document.createElement(tag), properties);
+  node.append(...children);
+  return node;
+}
+function itemRow(item) {
+  const sound = element("span", { textContent: item.sound });
+  const text = element("div", {}, element("b", { textContent: item.title }), sound);
+  const input = element("input", {
+    type: "text", value: item.nickname, placeholder: "Прозвище", maxLength: 60, spellcheck: false,
+    ariaLabel: "Прозвище: " + item.title });
+  input.onchange = async () => {
+    const error = await pywebview.api.set_nickname(item.id, input.value);
+    sound.textContent = error || (input.value.trim() ? "Прозвище сохранено" : item.sound);
+  };
+  input.onkeydown = event => { if (event.key === "Enter") input.blur(); };
+  if (item.monitor) {  // есть только у программ, игры Steam открываются на основном
+    const buttons = element("div", {});
+    const monitor = element("button", { textContent: "Монитор " + item.monitor });
+    monitor.onclick = async () => {
+      item.monitor = 3 - item.monitor;
+      monitor.textContent = "Монитор " + item.monitor;
+      $("answer").textContent = await pywebview.api.set_monitor(item.id, item.monitor);
+    };
+    buttons.append(monitor);
+    if (item.custom) {
+      const remove = element("button", { textContent: "Убрать" });
+      remove.onclick = async () => {
+        $("answer").textContent = await pywebview.api.remove_program(item.id);
+        showItems();
+      };
+      buttons.append(remove);
+    }
+    text.append(buttons);
+  }
+  return element("div", { className: "game" }, text, input);
+}
+async function showItems() {
+  const shown = tab;
+  $("hint").hidden = false;
+  $("hint").textContent = HINTS[tab];
+  $("site").hidden = true;
+  $("browser").hidden = tab !== "sites";
+  $("add").hidden = !(tab in ADD);
+  $("search").hidden = true;
+  $("add").textContent = ADD[tab] ?? "";
+  if (tab === "sites") $("browser").textContent = "Браузер: " + await pywebview.api.browser();
+  const items = await pywebview.api.items(shown);
+  if (tab !== shown) return;  // пока список читался, открыли другую вкладку
+  $("list").replaceChildren(...(typeof items === "string" ? [items] : items.map(itemRow)));
+}
+
+$("browser").onclick = async () => {
+  $("browser").textContent = "Браузер: " + await pywebview.api.next_browser();
+};
+
+// Новый сайт
+$("site").onsubmit = async event => {
+  event.preventDefault();
+  const answer = await pywebview.api.add_site($("site-name").value, $("site-address").value);
+  if (answer.endsWith("добавлено.")) await showItems();
+  $("answer").textContent = answer;
+};
+function showSiteForm() {
+  $("browser").hidden = true;
+  $("site").hidden = false;
+  $("site").reset();
+  $("list").replaceChildren();
+  $("site-address").focus();
+}
+
+// Новая программа: поиск по установленным или файл
+let available = [];
+async function addProgram(adding) {
+  const answer = await adding;
+  if (!answer) return;  // передумали выбирать файл
+  await showItems();
+  $("answer").textContent = answer;
+}
+function showAvailable() {
+  const wanted = $("search").value.trim().toLowerCase();
+  const rows = available.filter(app => app.title.toLowerCase().includes(wanted)).map(app => {
+    const add = element("button", { textContent: "Добавить", ariaLabel: "Добавить " + app.title });
+    add.onclick = () => addProgram(pywebview.api.add_program(app.id));
+    return element("div", { className: "game" }, element("b", { textContent: app.title }), add);
+  });
+  const file = element("button", { textContent: "Выбрать файл" });
+  file.onclick = () => addProgram(pywebview.api.add_file());
+  rows.push(element("div", { className: "game" }, element("span", { textContent: "Нет в списке?" }), file));
+  $("list").replaceChildren(...rows);
+}
+$("search").oninput = showAvailable;
+$("add").onclick = async () => {
+  if (!$("search").hidden || !$("site").hidden) return showItems();
+  $("hint").hidden = true;
+  $("add").textContent = "Назад к списку";
+  if (tab === "sites") return showSiteForm();
+  $("search").hidden = false;
+  $("search").value = "";
+  available = await pywebview.api.available_programs();
+  showAvailable();
+  $("search").focus();
+};
+const tabs = document.querySelectorAll("[data-tab]");
+tabs.forEach(button => button.onclick = () => {
+  tab = tab === button.dataset.tab ? null : button.dataset.tab;  // повторное нажатие закрывает
+  tabs.forEach(other => other.setAttribute("aria-pressed", other.dataset.tab === tab));
+  document.body.classList.toggle("show-items", tab !== null);
+  $("items").hidden = tab === null;
+  $("list").replaceChildren();
+  if (tab) showItems();
+});
+$("min").onclick = () => pywebview.api.minimize();
+$("close").onclick = () => pywebview.api.close();
+
+window.addEventListener("pywebviewready", () => {
+  pywebview.api.start_voice();
+  refreshVolume();
+  setInterval(() => document.hidden || refreshVolume(), 3000);  // плеер могли открыть, закрыть или изменить громкость в микшере
+});
+</script>
+</body>
+</html>
